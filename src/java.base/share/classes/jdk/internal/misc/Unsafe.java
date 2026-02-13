@@ -4387,6 +4387,115 @@ public final class Unsafe {
         putByte(o, offset + 1, pick(i1, i0));
     }
 
+    // --- Bulk flat field operations ---
+
+    /**
+     * Returns a mask encoding the contiguous primitive field region
+     * [base, nbytes] for instances of the given class. The lower 32 bits contain the
+     * base offset, the upper 32 bits contain the byte count.
+     * Returns -1 if the class has no primitives or the layout is
+     * not contiguosly flat (primitives interleaved with references or values with oops).
+     *
+     * <p><b>Alignment padding:</b> The byte count may be larger than the
+     * sum of declared primitive field sizes. The VM's field layout algorithm
+     * reorders fields by alignment (longs first, then ints, shorts, bytes)
+     * and may insert padding bytes to satisfy alignment constraints.
+     */
+    @ForceInline 
+    public long bulkFlatMask(Class<?> c) {
+        if (c == null) {
+            throw new NullPointerException();
+        }
+        return bulkFlatMask0(c);
+    }
+
+    /**
+     * Returns true if the given class supports bulk flat field operations.
+     */
+    @ForceInline
+    public boolean supportsBulkFlatOps(Class<?> c) {
+        return bulkFlatMask(c) > 0;
+    }
+
+    /**
+     * Bulk-copies the contiguous primitive field region from {@code src}
+     * object into the byte array {@code dst} starting at {@code dstOffset}.
+     * The number of bytes copied equals the byte count from
+     * {@link #bulkFlatMask}. This may include alignment padding bytes
+     * with undefined content; see {@link #bulkFlatMask} for details.
+     */
+    @ForceInline
+    public void storeFlatFields(Object src, byte[] dst, int dstOffset) {
+        if (src == null || dst == null) {
+            throw new NullPointerException();
+        }
+        storeFlatFields0(src, dst, dstOffset);
+    }
+
+    /**
+     * Bulk-copies the contiguous primitive field region from {@code src}
+     * object into off-heap memory at address {@code dst + dstOffset}.
+     * See {@link #storeFlatFields(Object, byte[], int)} for details.
+     */
+    @ForceInline
+    public void storeFlatFields(Object src, long dst, long dstOffset) {
+        if (src == null) {
+            throw new NullPointerException();
+        }
+        storeFlatFields0(src, dst, dstOffset);
+    }
+
+    /**
+     * Bulk-copies the contiguous primitive field region from byte array
+     * {@code src} at {@code srcOffset} into the object {@code dst}.
+     * The source blob must have been produced by {@link #storeFlatFields}
+     * for the same class on the same VM; see {@link #bulkFlatMask} for
+     * portability caveats.
+     */
+    @ForceInline
+    public void loadFlatFields(Object dst, byte[] src, int srcOffset) {
+        if (dst == null || src == null) {
+            throw new NullPointerException();
+        }
+        loadFlatFields0(dst, src, srcOffset);
+    }
+
+    /**
+     * Bulk-copies the contiguous primitive field region from off-heap
+     * memory at address {@code src + srcOffset} into the object {@code dst}.
+     * See {@link #loadFlatFields(Object, byte[], int)} for details.
+     */
+    @ForceInline
+    public void loadFlatFields(Object dst, long src, long srcOffset) {
+        if (dst == null) {
+            throw new NullPointerException();
+        }
+        loadFlatFields0(dst, src, srcOffset);
+    }
+
+    /**
+     * Allocates a new instance of the given class and populates its
+     * primitive fields from the byte array source. A store fence is
+     * issued before publication. The source blob must have been produced
+     * by {@link #storeFlatFields} for the same class on the same VM;
+     * see  for portability caveats. <br/><br/>
+     * This method behaves like {@link #allocateInstance(Class)} if 
+     * {@link #bulkFlatMask} reports -1.
+     */
+    // @IntrinsicCandidate
+    public native <T> T allocateInstanceWithFlatFields(Class<T> type, byte[] src, int offset) throws InstantiationException;
+
+    /**
+     * Allocates a new instance of the given class and populates its
+     * primitive fields from off-heap memory. See
+     * {@link #allocateInstanceWithFlatFields(Class, byte[], int)} for
+     * details.
+     */
+    // @IntrinsicCandidate
+    public native <T> T allocateInstanceWithFlatFields(Class<T> type, long src, long offset) throws InstantiationException;
+
+    // --- Bulk flat field operations ---
+
     // Zero-extend an integer
     private static int toUnsignedInt(byte n)    { return n & 0xff; }
     private static int toUnsignedInt(short n)   { return n & 0xffff; }
@@ -4427,7 +4536,18 @@ public final class Unsafe {
     private native int getLoadAverage0(double[] loadavg, int nelems);
     @IntrinsicCandidate
     private native int[] getFieldMap0(Class <?> c);
-
+    // --- Bulk flat field operations ---
+    // @IntrinsicCandidate
+    private native long bulkFlatMask0(Class<?> c);
+    // @IntrinsicCandidate
+    private native void storeFlatFields0(Object src, byte[] dst, int offset);
+    // @IntrinsicCandidate
+    private native void storeFlatFields0(Object src, long dst, long offset);
+    // @IntrinsicCandidate
+    private native void loadFlatFields0(Object dst, byte[] src, int offset);
+    // @IntrinsicCandidate
+    private native void loadFlatFields0(Object dst, long src, long offset);
+    // --- Bulk flat field operations ---
 
     /**
      * Invokes the given direct byte buffer's cleaner, if any.

@@ -166,6 +166,60 @@ static inline void* index_oop_from_field_offset_long(oop p, jlong field_offset) 
   return (void*)(base_address + byte_offset);
 }
 
+// Computes the contiguous oop-free field region for instances of the given class.
+// Includes primitive fields and oop-free flat value fields (whose InlineKlass has
+// no embedded oops).  Returns false if no such fields exist or if the oop-free and
+// oop-containing regions overlap.
+static bool compute_flat_region(InstanceKlass* ik, int& first_offset, int& nbytes) {
+  int first_prim_offset = INT_MAX;
+  int last_prim_end = -1;
+  int first_ref_offset = INT_MAX;
+  int last_ref_end = -1;
+
+  for (HierarchicalFieldStream<AllFieldStream> fs(ik); !fs.done(); fs.next()) {
+    if (fs.access_flags().is_static()) continue;
+    int off = fs.offset();
+
+    if (fs.is_flat()) {
+      InlineLayoutInfo ili = ik->inline_layout_info(fs.index());
+      InlineKlass* vk = ili.klass();
+      int sz = vk->layout_size_in_bytes(ili.kind());
+      if (!vk->contains_oops()) {
+        // Oop-free flat value — part of the primitive region
+        if (off < first_prim_offset) first_prim_offset = off;
+        if (off + sz > last_prim_end) last_prim_end = off + sz;
+      } else {
+        // Flat value with embedded oops — treat as ref region
+        if (off < first_ref_offset) first_ref_offset = off;
+        if (off + sz > last_ref_end) last_ref_end = off + sz;
+      }
+    } else {
+      BasicType bt = Signature::basic_type(fs.signature());
+      if (is_java_primitive(bt)) {
+        int sz = type2aelembytes(bt);
+        if (off < first_prim_offset) first_prim_offset = off;
+        if (off + sz > last_prim_end) last_prim_end = off + sz;
+      } else if (bt == T_OBJECT || bt == T_ARRAY) {
+        int sz = heapOopSize;
+        if (off < first_ref_offset) first_ref_offset = off;
+        if (off + sz > last_ref_end) last_ref_end = off + sz;
+      }
+    }
+  }
+
+  if (last_prim_end == -1) return false;
+
+  if (last_ref_end > 0) {
+    if (!(last_prim_end <= first_ref_offset || last_ref_end <= first_prim_offset)) {
+      return false;
+    }
+  }
+
+  first_offset = first_prim_offset;
+  nbytes = last_prim_end - first_prim_offset;
+  return true;
+}
+
 // Externally callable versions:
 // (Use these in compiler intrinsics which emulate unsafe primitives.)
 jlong Unsafe_field_offset_to_byte_offset(jlong field_offset) {
@@ -1104,6 +1158,188 @@ UNSAFE_ENTRY(jint, Unsafe_GetLoadAverage0(JNIEnv *env, jobject unsafe, jdoubleAr
   return ret;
 } UNSAFE_END
 
+// Computes the contiguous primitive field region for instances of the given class.
+// Returns (base_offset | (nbytes << 32)), or -1 if not supported.
+UNSAFE_ENTRY(jlong, Unsafe_BulkFlatMask(JNIEnv *env, jobject unsafe, jclass clazz)) {
+  Klass* k = java_lang_Class::as_Klass(JNIHandles::resolve_non_null(clazz));
+  if (k == nullptr || !k->is_instance_klass()) {
+    return (jlong)-1;
+  }
+  int first_offset, nbytes;
+  if (!compute_flat_region(InstanceKlass::cast(k), first_offset, nbytes)) {
+    return (jlong)-1;
+  }
+  return ((jlong)first_offset & 0xFFFFFFFFL) | (((jlong)nbytes) << 32);
+} UNSAFE_END
+
+// Store primitive fields from object to byte[]
+UNSAFE_ENTRY_SCOPED(void, Unsafe_StoreFlatFieldsToArray(JNIEnv *env, jobject unsafe, jobject src, jbyteArray dst, jint dstOffset)) {
+  oop src_oop = JNIHandles::resolve(src);
+  if (src_oop == nullptr) {
+    THROW(vmSymbols::java_lang_NullPointerException());
+  }
+  typeArrayOop dst_arr = typeArrayOop(JNIHandles::resolve(dst));
+  if (dst_arr == nullptr) {
+    THROW(vmSymbols::java_lang_NullPointerException());
+  }
+
+  Klass* k = src_oop->klass();
+  if (!k->is_instance_klass()) {
+    THROW_MSG(vmSymbols::java_lang_IllegalArgumentException(), "Not an instance");
+  }
+
+  int first_offset, nbytes;
+  if (!compute_flat_region(InstanceKlass::cast(k), first_offset, nbytes)) {
+    return; // no primitives to copy
+  }
+
+  // Bounds check on destination array
+  int dst_len = dst_arr->length();
+  if (dstOffset < 0 || dstOffset + nbytes > dst_len) {
+    THROW(vmSymbols::java_lang_ArrayIndexOutOfBoundsException());
+  }
+
+  void* src_addr = (void*)(cast_from_oop<address>(src_oop) + first_offset);
+  void* dst_addr = (void*)(dst_arr->byte_at_addr(dstOffset));
+
+  {
+    GuardUnsafeAccess guard(thread);
+    Copy::conjoint_memory_atomic(src_addr, dst_addr, (size_t)nbytes);
+  }
+} UNSAFE_END
+
+// Store primitive fields from object to off-heap address
+UNSAFE_ENTRY_SCOPED(void, Unsafe_StoreFlatFieldsToAddress(JNIEnv *env, jobject unsafe, jobject src, jlong dst, jlong dstOffset)) {
+  oop src_oop = JNIHandles::resolve(src);
+  if (src_oop == nullptr) {
+    THROW(vmSymbols::java_lang_NullPointerException());
+  }
+
+  Klass* k = src_oop->klass();
+  if (!k->is_instance_klass()) {
+    THROW_MSG(vmSymbols::java_lang_IllegalArgumentException(), "Not an instance");
+  }
+
+  int first_offset, nbytes;
+  if (!compute_flat_region(InstanceKlass::cast(k), first_offset, nbytes)) {
+    return;
+  }
+
+  void* src_addr = (void*)(cast_from_oop<address>(src_oop) + first_offset);
+  void* dst_addr = addr_from_java(dst + dstOffset);
+
+  {
+    GuardUnsafeAccess guard(thread);
+    Copy::conjoint_memory_atomic(src_addr, dst_addr, (size_t)nbytes);
+  }
+} UNSAFE_END
+
+// Load primitive fields from byte[] into object
+UNSAFE_ENTRY_SCOPED(void, Unsafe_LoadFlatFieldsFromArray(JNIEnv *env, jobject unsafe, jobject dst, jbyteArray src, jint srcOffset)) {
+  oop dst_oop = JNIHandles::resolve(dst);
+  if (dst_oop == nullptr) {
+    THROW(vmSymbols::java_lang_NullPointerException());
+  }
+  typeArrayOop src_arr = typeArrayOop(JNIHandles::resolve(src));
+  if (src_arr == nullptr) {
+    THROW(vmSymbols::java_lang_NullPointerException());
+  }
+
+  Klass* k = dst_oop->klass();
+  if (!k->is_instance_klass()) {
+    THROW_MSG(vmSymbols::java_lang_IllegalArgumentException(), "Not an instance");
+  }
+
+  int first_offset, nbytes;
+  if (!compute_flat_region(InstanceKlass::cast(k), first_offset, nbytes)) {
+    return;
+  }
+
+  int src_len = src_arr->length();
+  if (srcOffset < 0 || srcOffset + nbytes > src_len) {
+    THROW(vmSymbols::java_lang_ArrayIndexOutOfBoundsException());
+  }
+
+  void* src_addr = (void*)(src_arr->byte_at_addr(srcOffset));
+  void* dst_addr = (void*)(cast_from_oop<address>(dst_oop) + first_offset);
+
+  {
+    GuardUnsafeAccess guard(thread);
+    Copy::conjoint_memory_atomic(src_addr, dst_addr, (size_t)nbytes);
+  }
+} UNSAFE_END
+
+// Load primitive fields from off-heap address into object
+UNSAFE_ENTRY_SCOPED(void, Unsafe_LoadFlatFieldsFromAddress(JNIEnv *env, jobject unsafe, jobject dst, jlong src, jlong srcOffset)) {
+  oop dst_oop = JNIHandles::resolve(dst);
+  if (dst_oop == nullptr) {
+    THROW(vmSymbols::java_lang_NullPointerException());
+  }
+
+  Klass* k = dst_oop->klass();
+  if (!k->is_instance_klass()) {
+    THROW_MSG(vmSymbols::java_lang_IllegalArgumentException(), "Not an instance");
+  }
+
+  int first_offset, nbytes;
+  if (!compute_flat_region(InstanceKlass::cast(k), first_offset, nbytes)) {
+    return;
+  }
+
+  void* src_addr = addr_from_java(src + srcOffset);
+  void* dst_addr = (void*)(cast_from_oop<address>(dst_oop) + first_offset);
+
+  {
+    GuardUnsafeAccess guard(thread);
+    Copy::conjoint_memory_atomic(src_addr, dst_addr, (size_t)nbytes);
+  }
+} UNSAFE_END
+
+// Fused allocate + loadFlatFields from byte[]
+UNSAFE_ENTRY(jobject, Unsafe_AllocateWithFlatFromArray(JNIEnv *env, jobject unsafe, jclass cls, jbyteArray src, jint srcOffset)) {
+  JvmtiVMObjectAllocEventCollector oam;
+  instanceOop obj = InstanceKlass::allocate_instance(JNIHandles::resolve_non_null(cls), CHECK_NULL);
+
+  Klass* k = obj->klass();
+  if (k->is_instance_klass()) {
+    int first_offset, nbytes;
+    if (compute_flat_region(InstanceKlass::cast(k), first_offset, nbytes)) {
+      typeArrayOop src_arr = typeArrayOop(JNIHandles::resolve(src));
+      if (src_arr != nullptr) {
+        int src_len = src_arr->length();
+        if (srcOffset >= 0 && srcOffset + nbytes <= src_len) {
+          void* src_addr = (void*)(src_arr->byte_at_addr(srcOffset));
+          void* dst_addr = (void*)(cast_from_oop<address>(obj) + first_offset);
+          GuardUnsafeAccess guard(thread);
+          Copy::conjoint_memory_atomic(src_addr, dst_addr, (size_t)nbytes);
+        }
+      }
+    }
+  }
+  OrderAccess::storestore();
+  return JNIHandles::make_local(THREAD, obj);
+} UNSAFE_END
+
+// Fused allocate + loadFlatFields from off-heap address
+UNSAFE_ENTRY(jobject, Unsafe_AllocateWithFlatFromAddress(JNIEnv *env, jobject unsafe, jclass cls, jlong src, jlong srcOffset)) {
+  JvmtiVMObjectAllocEventCollector oam;
+  instanceOop obj = InstanceKlass::allocate_instance(JNIHandles::resolve_non_null(cls), CHECK_NULL);
+
+  Klass* k = obj->klass();
+  if (k->is_instance_klass()) {
+    int first_offset, nbytes;
+    if (compute_flat_region(InstanceKlass::cast(k), first_offset, nbytes)) {
+      void* src_addr = addr_from_java(src + srcOffset);
+      void* dst_addr = (void*)(cast_from_oop<address>(obj) + first_offset);
+      GuardUnsafeAccess guard(thread);
+      Copy::conjoint_memory_atomic(src_addr, dst_addr, (size_t)nbytes);
+    }
+  }
+  OrderAccess::storestore();
+  return JNIHandles::make_local(THREAD, obj);
+} UNSAFE_END
+
+
 
 /// JVM_RegisterUnsafeMethods
 
@@ -1200,6 +1436,14 @@ static JNINativeMethod jdk_internal_misc_Unsafe_methods[] = {
     {CC "notifyStrictStaticAccess0", CC "(" CLS "JZ)V",  FN_PTR(Unsafe_NotifyStrictStaticAccess0)},
 
     {CC "fullFence",          CC "()V",                  FN_PTR(Unsafe_FullFence)},
+    
+    {CC "bulkFlatMask0",      CC "(" CLS ")J",           FN_PTR(Unsafe_BulkFlatMask)},
+    {CC "storeFlatFields0",   CC "(" OBJ "[BI)V",        FN_PTR(Unsafe_StoreFlatFieldsToArray)},
+    {CC "storeFlatFields0",   CC "(" OBJ "JJ)V",         FN_PTR(Unsafe_StoreFlatFieldsToAddress)},
+    {CC "loadFlatFields0",    CC "(" OBJ "[BI)V",        FN_PTR(Unsafe_LoadFlatFieldsFromArray)},
+    {CC "loadFlatFields0",    CC "(" OBJ "JJ)V",         FN_PTR(Unsafe_LoadFlatFieldsFromAddress)},
+    {CC "allocateInstanceWithFlatFields",  CC "(" CLS "[BI)" OBJ,  FN_PTR(Unsafe_AllocateWithFlatFromArray)},
+    {CC "allocateInstanceWithFlatFields",  CC "(" CLS "JJ)" OBJ,   FN_PTR(Unsafe_AllocateWithFlatFromAddress)},
 };
 
 #undef CC
