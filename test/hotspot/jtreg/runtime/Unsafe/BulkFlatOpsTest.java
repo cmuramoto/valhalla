@@ -75,13 +75,13 @@ public class BulkFlatOpsTest {
     }
 
     @Test
-    public void testStoreFlatFieldsToByteArray() {
+    public void teststoreFlatRegionToByteArray() {
         AllPrimitives src = new AllPrimitives();
         long mask = U.bulkFlatMask(AllPrimitives.class);
         int nbytes = (int)(mask >>> 32);
 
         byte[] buf = new byte[nbytes + 16];
-        U.storeFlatFields(src, buf, 0);
+        U.storeFlatRegion(src, buf, 0);
 
         boolean hasNonZero = false;
         for(var b : buf) {
@@ -94,16 +94,16 @@ public class BulkFlatOpsTest {
     }
 
     @Test
-    public void testLoadFlatFieldsFromByteArray() throws Exception {
+    public void testloadFlatRegionFromByteArray() throws Exception {
         AllPrimitives src = new AllPrimitives();
         long mask = U.bulkFlatMask(AllPrimitives.class);
         int nbytes = (int)(mask >>> 32);
 
         byte[] buf = new byte[nbytes];
-        U.storeFlatFields(src, buf, 0);
+        U.storeFlatRegion(src, buf, 0);
 
         AllPrimitives dst = (AllPrimitives) U.allocateInstance(AllPrimitives.class);
-        U.loadFlatFields(dst, buf, 0);
+        U.loadFlatRegion(dst, buf, 0);
 
         assertEquals(src.x, dst.x, "x mismatch");
         assertEquals(src.y, dst.y, "y mismatch");
@@ -131,8 +131,8 @@ public class BulkFlatOpsTest {
         int nbytes = (int)(mask >>> 32);
         byte[] buf = new byte[nbytes];
 
-        U.storeFlatFields(src, buf, 0);
-        AllPrimitives dst = U.allocateInstanceWithFlatFields(AllPrimitives.class, buf, 0);
+        U.storeFlatRegion(src, buf, 0);
+        AllPrimitives dst = U.allocateInstanceWithFlatRegion(AllPrimitives.class, buf, 0);
 
         assertEquals(42, dst.x, "x");
         assertEquals(Long.MAX_VALUE, dst.y, "y");
@@ -155,8 +155,8 @@ public class BulkFlatOpsTest {
         assumeTrue(addr > 0);
         
         try {
-            U.storeFlatFields(src, addr, 0);
-            AllPrimitives dst = U.allocateInstanceWithFlatFields(AllPrimitives.class, addr, 0);
+            U.storeFlatRegion(src, addr, 0);
+            AllPrimitives dst = U.allocateInstanceWithFlatRegion(AllPrimitives.class, addr, 0);
 
             assertEquals(src.x, dst.x, "x off-heap mismatch");
             assertEquals(src.y, dst.y, "y off-heap mismatch");
@@ -171,14 +171,14 @@ public class BulkFlatOpsTest {
         MixedFields src = new MixedFields();
         long mask = U.bulkFlatMask(MixedFields.class);
 
-	assumeTrue(mask > 0);
+	    assumeTrue(mask > 0);
 
         int nbytes = (int)(mask >>> 32);
         byte[] buf = new byte[nbytes];
-        U.storeFlatFields(src, buf, 0);
+        U.storeFlatRegion(src, buf, 0);
 
         MixedFields dst = (MixedFields) U.allocateInstance(MixedFields.class);
-        U.loadFlatFields(dst, buf, 0);
+        U.loadFlatRegion(dst, buf, 0);
         assertEquals(src.id, dst.id, "id mismatch");
         assertEquals(src.value, dst.value, "value mismatch");
         assertNull(dst.name, "reference field should remain null after allocateInstance");
@@ -191,7 +191,7 @@ public class BulkFlatOpsTest {
     }
 
     @Test
-    public void testAllocateInstanceWithFlatFields() throws Exception {
+    public void testallocateInstanceWithFlatRegion() throws Exception {
         AllPrimitives src = new AllPrimitives();
         src.x = 999;
         src.y = 888L;
@@ -199,9 +199,9 @@ public class BulkFlatOpsTest {
         long mask = U.bulkFlatMask(AllPrimitives.class);
         int nbytes = (int)(mask >>> 32);
         byte[] buf = new byte[nbytes];
-        U.storeFlatFields(src, buf, 0);
+        U.storeFlatRegion(src, buf, 0);
 
-        AllPrimitives dst = U.allocateInstanceWithFlatFields(AllPrimitives.class, buf, 0);
+        AllPrimitives dst = U.allocateInstanceWithFlatRegion(AllPrimitives.class, buf, 0);
         assertEquals(src.x, dst.x, "allocateInstance x");
         assertEquals(src.y, dst.y, "allocateInstance y");
     }
@@ -214,10 +214,10 @@ public class BulkFlatOpsTest {
 
         int nbytes = (int)(mask >>> 32);
         byte[] buf = new byte[nbytes];
-        U.storeFlatFields(child, buf, 0);
+        U.storeFlatRegion(child, buf, 0);
 
         Child dst = (Child)U.allocateInstance(Child.class);
-        U.loadFlatFields(dst, buf, 0);
+        U.loadFlatRegion(dst, buf, 0);
 
         assertEquals(child.childField, dst.childField, "childField should be copied");
         assertEquals(child.parentField, dst.parentField, "parentField should be copied");
@@ -230,25 +230,25 @@ public class BulkFlatOpsTest {
 
         int parentBytes = (int)(parentMask >>> 32);
         byte[] parentBuf = new byte[parentBytes];
-        U.storeFlatFields(parent, parentBuf, 0);
+        U.storeFlatRegion(parent, parentBuf, 0);
         
         Parent parentDst = (Parent) U.allocateInstance(Parent.class);
-        U.loadFlatFields(parentDst, parentBuf, 0);
+        U.loadFlatRegion(parentDst, parentBuf, 0);
         
         assertEquals(55, parentDst.parentField, "parentField round-trip");
     }
     
     @Test
-    public void testAllocateInstanceWithFlatFieldsAndInheritance() throws Exception {
+    public void testallocateInstanceWithFlatRegionAndInheritance() throws Exception {
         Child child = new Child();
         long mask = U.bulkFlatMask(Child.class);
         assertTrue(mask > 0, "Child should support bulk flat ops");
 
         int nbytes = (int)(mask >>> 32);
         byte[] buf = new byte[nbytes];
-        U.storeFlatFields(child, buf, 0);
+        U.storeFlatRegion(child, buf, 0);
 
-        Child rec = U.allocateInstanceWithFlatFields(Child.class, buf, 0);
+        Child rec = U.allocateInstanceWithFlatRegion(Child.class, buf, 0);
 
         assertEquals(child.childField, rec.childField, "childField should be copied");
         assertEquals(child.parentField, rec.parentField, "parentField should be copied");
@@ -262,10 +262,10 @@ public class BulkFlatOpsTest {
 
         int nbytes = (int)(mask >>> 32);
         byte[] buf = new byte[nbytes];
-        U.storeFlatFields(gc, buf, 0);
+        U.storeFlatRegion(gc, buf, 0);
 
         GrandChild dst = (GrandChild) U.allocateInstance(GrandChild.class);
-        U.loadFlatFields(dst, buf, 0);
+        U.loadFlatRegion(dst, buf, 0);
 
         assertEquals(gc.gpField, dst.gpField, "gpField");
         assertEquals(gc.mpField, dst.mpField, "mpField");
@@ -276,22 +276,22 @@ public class BulkFlatOpsTest {
     }
     
     @Test
-    public void testAllocateInstanceWithFlatFieldsAndDeepInheritance() throws Exception {
+    public void testallocateInstanceWithFlatRegionAndDeepInheritance() throws Exception {
         GrandChild gc = new GrandChild();
         long mask = U.bulkFlatMask(GrandChild.class);
         assertTrue(mask > 0, "GrandChild should support bulk flat ops");
 
         int nbytes = (int)(mask >>> 32);
         byte[] buf = new byte[nbytes];
-        U.storeFlatFields(gc, buf, 0);
+        U.storeFlatRegion(gc, buf, 0);
 
-        GrandChild rec = U.allocateInstanceWithFlatFields(GrandChild.class, buf, 0);
+        GrandChild rec = U.allocateInstanceWithFlatRegion(GrandChild.class, buf, 0);
 
         assertEquals(gc.gpField, rec.gpField, "gpField");
         assertEquals(gc.mpField, rec.mpField, "mpField");
         assertEquals(gc.gcField, rec.gcField, "gcField");
         assertEquals(gc.gcDouble, rec.gcDouble, "gcDouble");
         assertNotNull(gc.ref);
-        assertNull(rec.ref, "parentField (an oop) initialized allocateInstanceWithFlatFields!");
+        assertNull(rec.ref, "parentField (an oop) initialized allocateInstanceWithFlatRegion!");
     }
 }

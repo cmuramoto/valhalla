@@ -1173,7 +1173,7 @@ UNSAFE_ENTRY(jlong, Unsafe_BulkFlatMask(JNIEnv *env, jobject unsafe, jclass claz
 } UNSAFE_END
 
 // Store primitive fields from object to byte[]
-UNSAFE_ENTRY_SCOPED(void, Unsafe_StoreFlatFieldsToArray(JNIEnv *env, jobject unsafe, jobject src, jbyteArray dst, jint dstOffset)) {
+UNSAFE_ENTRY_SCOPED(void, Unsafe_StoreFlatRegionToArray(JNIEnv *env, jobject unsafe, jobject src, jbyteArray dst, jint dstOffset)) {
   oop src_oop = JNIHandles::resolve(src);
   if (src_oop == nullptr) {
     THROW(vmSymbols::java_lang_NullPointerException());
@@ -1208,8 +1208,8 @@ UNSAFE_ENTRY_SCOPED(void, Unsafe_StoreFlatFieldsToArray(JNIEnv *env, jobject uns
   }
 } UNSAFE_END
 
-// Store primitive fields from object to off-heap address
-UNSAFE_ENTRY_SCOPED(void, Unsafe_StoreFlatFieldsToAddress(JNIEnv *env, jobject unsafe, jobject src, jlong dst, jlong dstOffset)) {
+// Store flat region from object to off-heap address
+UNSAFE_ENTRY_SCOPED(void, Unsafe_StoreFlatRegionToAddress(JNIEnv *env, jobject unsafe, jobject src, jlong dst, jlong dstOffset)) {
   oop src_oop = JNIHandles::resolve(src);
   if (src_oop == nullptr) {
     THROW(vmSymbols::java_lang_NullPointerException());
@@ -1234,8 +1234,8 @@ UNSAFE_ENTRY_SCOPED(void, Unsafe_StoreFlatFieldsToAddress(JNIEnv *env, jobject u
   }
 } UNSAFE_END
 
-// Load primitive fields from byte[] into object
-UNSAFE_ENTRY_SCOPED(void, Unsafe_LoadFlatFieldsFromArray(JNIEnv *env, jobject unsafe, jobject dst, jbyteArray src, jint srcOffset)) {
+// Load flat region from byte[] into object
+UNSAFE_ENTRY_SCOPED(void, Unsafe_LoadFlatRegionFromArray(JNIEnv *env, jobject unsafe, jobject dst, jbyteArray src, jint srcOffset)) {
   oop dst_oop = JNIHandles::resolve(dst);
   if (dst_oop == nullptr) {
     THROW(vmSymbols::java_lang_NullPointerException());
@@ -1269,8 +1269,8 @@ UNSAFE_ENTRY_SCOPED(void, Unsafe_LoadFlatFieldsFromArray(JNIEnv *env, jobject un
   }
 } UNSAFE_END
 
-// Load primitive fields from off-heap address into object
-UNSAFE_ENTRY_SCOPED(void, Unsafe_LoadFlatFieldsFromAddress(JNIEnv *env, jobject unsafe, jobject dst, jlong src, jlong srcOffset)) {
+// Load flat region from off-heap address into object
+UNSAFE_ENTRY_SCOPED(void, Unsafe_LoadFlatRegionFromAddress(JNIEnv *env, jobject unsafe, jobject dst, jlong src, jlong srcOffset)) {
   oop dst_oop = JNIHandles::resolve(dst);
   if (dst_oop == nullptr) {
     THROW(vmSymbols::java_lang_NullPointerException());
@@ -1295,7 +1295,7 @@ UNSAFE_ENTRY_SCOPED(void, Unsafe_LoadFlatFieldsFromAddress(JNIEnv *env, jobject 
   }
 } UNSAFE_END
 
-// Fused allocate + loadFlatFields from byte[]
+// Fused allocate + loadFlatRegion from byte[]
 UNSAFE_ENTRY(jobject, Unsafe_AllocateWithFlatFromArray(JNIEnv *env, jobject unsafe, jclass cls, jbyteArray src, jint srcOffset)) {
   JvmtiVMObjectAllocEventCollector oam;
   instanceOop obj = InstanceKlass::allocate_instance(JNIHandles::resolve_non_null(cls), CHECK_NULL);
@@ -1320,7 +1320,7 @@ UNSAFE_ENTRY(jobject, Unsafe_AllocateWithFlatFromArray(JNIEnv *env, jobject unsa
   return JNIHandles::make_local(THREAD, obj);
 } UNSAFE_END
 
-// Fused allocate + loadFlatFields from off-heap address
+// Fused allocate + loadFlatRegion from off-heap address
 UNSAFE_ENTRY(jobject, Unsafe_AllocateWithFlatFromAddress(JNIEnv *env, jobject unsafe, jclass cls, jlong src, jlong srcOffset)) {
   JvmtiVMObjectAllocEventCollector oam;
   instanceOop obj = InstanceKlass::allocate_instance(JNIHandles::resolve_non_null(cls), CHECK_NULL);
@@ -1438,12 +1438,12 @@ static JNINativeMethod jdk_internal_misc_Unsafe_methods[] = {
     {CC "fullFence",          CC "()V",                  FN_PTR(Unsafe_FullFence)},
     
     {CC "bulkFlatMask0",      CC "(" CLS ")J",           FN_PTR(Unsafe_BulkFlatMask)},
-    {CC "storeFlatFields0",   CC "(" OBJ "[BI)V",        FN_PTR(Unsafe_StoreFlatFieldsToArray)},
-    {CC "storeFlatFields0",   CC "(" OBJ "JJ)V",         FN_PTR(Unsafe_StoreFlatFieldsToAddress)},
-    {CC "loadFlatFields0",    CC "(" OBJ "[BI)V",        FN_PTR(Unsafe_LoadFlatFieldsFromArray)},
-    {CC "loadFlatFields0",    CC "(" OBJ "JJ)V",         FN_PTR(Unsafe_LoadFlatFieldsFromAddress)},
-    {CC "allocateInstanceWithFlatFields",  CC "(" CLS "[BI)" OBJ,  FN_PTR(Unsafe_AllocateWithFlatFromArray)},
-    {CC "allocateInstanceWithFlatFields",  CC "(" CLS "JJ)" OBJ,   FN_PTR(Unsafe_AllocateWithFlatFromAddress)},
+    {CC "storeFlatRegion0",   CC "(" OBJ "[BI)V",        FN_PTR(Unsafe_StoreFlatRegionToArray)},
+    {CC "storeFlatRegion0",   CC "(" OBJ "JJ)V",         FN_PTR(Unsafe_StoreFlatRegionToAddress)},
+    {CC "loadFlatRegion0",    CC "(" OBJ "[BI)V",        FN_PTR(Unsafe_LoadFlatRegionFromArray)},
+    {CC "loadFlatRegion0",    CC "(" OBJ "JJ)V",         FN_PTR(Unsafe_LoadFlatRegionFromAddress)},
+    {CC "allocateInstanceWithFlatRegion",  CC "(" CLS "[BI)" OBJ,  FN_PTR(Unsafe_AllocateWithFlatFromArray)},
+    {CC "allocateInstanceWithFlatRegion",  CC "(" CLS "JJ)" OBJ,   FN_PTR(Unsafe_AllocateWithFlatFromAddress)},
 };
 
 #undef CC

@@ -4425,74 +4425,74 @@ public final class Unsafe {
      * with undefined content; see {@link #bulkFlatMask} for details.
      */
     @ForceInline
-    public void storeFlatFields(Object src, byte[] dst, int dstOffset) {
+    public void storeFlatRegion(Object src, byte[] dst, int dstOffset) {
         if (src == null || dst == null) {
             throw new NullPointerException();
         }
-        storeFlatFields0(src, dst, dstOffset);
+        storeFlatRegion0(src, dst, dstOffset);
     }
 
     /**
      * Bulk-copies the contiguous primitive field region from {@code src}
      * object into off-heap memory at address {@code dst + dstOffset}.
-     * See {@link #storeFlatFields(Object, byte[], int)} for details.
+     * See {@link #storeFlatRegion(Object, byte[], int)} for details.
      */
     @ForceInline
-    public void storeFlatFields(Object src, long dst, long dstOffset) {
+    public void storeFlatRegion(Object src, long dst, long dstOffset) {
         if (src == null) {
             throw new NullPointerException();
         }
-        storeFlatFields0(src, dst, dstOffset);
+        storeFlatRegion0(src, dst, dstOffset);
     }
 
     /**
      * Bulk-copies the contiguous primitive field region from byte array
      * {@code src} at {@code srcOffset} into the object {@code dst}.
-     * The source blob must have been produced by {@link #storeFlatFields}
+     * The source blob must have been produced by {@link #storeFlatRegion}
      * for the same class on the same VM; see {@link #bulkFlatMask} for
      * portability caveats.
      */
     @ForceInline
-    public void loadFlatFields(Object dst, byte[] src, int srcOffset) {
+    public void loadFlatRegion(Object dst, byte[] src, int srcOffset) {
         if (dst == null || src == null) {
             throw new NullPointerException();
         }
-        loadFlatFields0(dst, src, srcOffset);
+        loadFlatRegion0(dst, src, srcOffset);
     }
 
     /**
      * Bulk-copies the contiguous primitive field region from off-heap
      * memory at address {@code src + srcOffset} into the object {@code dst}.
-     * See {@link #loadFlatFields(Object, byte[], int)} for details.
+     * See {@link #loadFlatRegion(Object, byte[], int)} for details.
      */
     @ForceInline
-    public void loadFlatFields(Object dst, long src, long srcOffset) {
+    public void loadFlatRegion(Object dst, long src, long srcOffset) {
         if (dst == null) {
             throw new NullPointerException();
         }
-        loadFlatFields0(dst, src, srcOffset);
+        loadFlatRegion0(dst, src, srcOffset);
     }
 
     /**
      * Allocates a new instance of the given class and populates its
-     * primitive fields from the byte array source. A store fence is
+     * flat region from the byte array source. A store fence is
      * issued before publication. The source blob must have been produced
-     * by {@link #storeFlatFields} for the same class on the same VM;
-     * see  for portability caveats. <br/><br/>
+     * by {@link #storeFlatRegion} for the same class. on compatible VM.
+     * <br/><br/>
      * This method behaves like {@link #allocateInstance(Class)} if 
      * {@link #bulkFlatMask} reports -1.
      */
     // @IntrinsicCandidate
-    public native <T> T allocateInstanceWithFlatFields(Class<T> type, byte[] src, int offset) throws InstantiationException;
+    public native <T> T allocateInstanceWithFlatRegion(Class<T> type, byte[] src, int offset) throws InstantiationException;
 
     /**
      * Allocates a new instance of the given class and populates its
-     * primitive fields from off-heap memory. See
-     * {@link #allocateInstanceWithFlatFields(Class, byte[], int)} for
+     * flat region from off-heap memory. See
+     * {@link #allocateInstanceWithFlatRegion(Class, byte[], int)} for
      * details.
      */
     // @IntrinsicCandidate
-    public native <T> T allocateInstanceWithFlatFields(Class<T> type, long src, long offset) throws InstantiationException;
+    public native <T> T allocateInstanceWithFlatRegion(Class<T> type, long src, long offset) throws InstantiationException;
 
     // --- Bulk flat field operations ---
 
@@ -4540,13 +4540,13 @@ public final class Unsafe {
     // @IntrinsicCandidate
     private native long bulkFlatMask0(Class<?> c);
     // @IntrinsicCandidate
-    private native void storeFlatFields0(Object src, byte[] dst, int offset);
+    private native void storeFlatRegion0(Object src, byte[] dst, int offset);
     // @IntrinsicCandidate
-    private native void storeFlatFields0(Object src, long dst, long offset);
+    private native void storeFlatRegion0(Object src, long dst, long offset);
     // @IntrinsicCandidate
-    private native void loadFlatFields0(Object dst, byte[] src, int offset);
+    private native void loadFlatRegion0(Object dst, byte[] src, int offset);
     // @IntrinsicCandidate
-    private native void loadFlatFields0(Object dst, long src, long offset);
+    private native void loadFlatRegion0(Object dst, long src, long offset);
     // --- Bulk flat field operations ---
 
     /**
