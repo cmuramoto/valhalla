@@ -1174,7 +1174,7 @@ UNSAFE_ENTRY(jint, Unsafe_GetLoadAverage0(JNIEnv *env, jobject unsafe, jdoubleAr
   return ret;
 } UNSAFE_END
 
-// Computes the contiguous primitive field region for instances of the given class.
+// Computes the contiguous flat field region for instances of the given class.
 // Returns (base_offset | (nbytes << 32)), or -1 if not supported.
 UNSAFE_ENTRY(jlong, Unsafe_FlatRegionMask(JNIEnv *env, jobject unsafe, jclass clazz)) {
   Klass* k = java_lang_Class::as_Klass(JNIHandles::resolve_non_null(clazz));
@@ -1188,8 +1188,11 @@ UNSAFE_ENTRY(jlong, Unsafe_FlatRegionMask(JNIEnv *env, jobject unsafe, jclass cl
   return ((jlong)first_offset & 0xFFFFFFFFL) | (((jlong)nbytes) << 32);
 } UNSAFE_END
 
-// Store primitive fields from object to byte[]
+// Store flat region from object to byte[]
 UNSAFE_ENTRY_SCOPED(void, Unsafe_StoreFlatRegionToArray(JNIEnv *env, jobject unsafe, jobject src, jbyteArray dst, jint dstOffset)) {
+  if (dstOffset < 0) {
+    THROW(vmSymbols::java_lang_ArrayIndexOutOfBoundsException());
+  }
   oop src_oop = JNIHandles::resolve(src);
   if (src_oop == nullptr) {
     THROW(vmSymbols::java_lang_NullPointerException());
@@ -1206,12 +1209,12 @@ UNSAFE_ENTRY_SCOPED(void, Unsafe_StoreFlatRegionToArray(JNIEnv *env, jobject uns
 
   int first_offset, nbytes;
   if (!compute_flat_region(InstanceKlass::cast(k), first_offset, nbytes)) {
-    return; // no primitives to copy
+    return; // no flat region to copy
   }
 
-  // Bounds check on destination array
+  // Bounds check on destination array (cast to jlong to handle overflow)
   int dst_len = dst_arr->length();
-  if (dstOffset < 0 || dstOffset + nbytes > dst_len) {
+  if ((jlong)dstOffset + nbytes > dst_len) {
     THROW(vmSymbols::java_lang_ArrayIndexOutOfBoundsException());
   }
 
@@ -1226,6 +1229,9 @@ UNSAFE_ENTRY_SCOPED(void, Unsafe_StoreFlatRegionToArray(JNIEnv *env, jobject uns
 
 // Store flat region from object to off-heap address
 UNSAFE_ENTRY_SCOPED(void, Unsafe_StoreFlatRegionToAddress(JNIEnv *env, jobject unsafe, jobject src, jlong dst, jlong dstOffset)) {
+  if (dst < 0 || dstOffset < 0) {
+    THROW(vmSymbols::java_lang_IndexOutOfBoundsException());
+  }
   oop src_oop = JNIHandles::resolve(src);
   if (src_oop == nullptr) {
     THROW(vmSymbols::java_lang_NullPointerException());
@@ -1252,6 +1258,9 @@ UNSAFE_ENTRY_SCOPED(void, Unsafe_StoreFlatRegionToAddress(JNIEnv *env, jobject u
 
 // Load flat region from byte[] into object
 UNSAFE_ENTRY_SCOPED(void, Unsafe_LoadFlatRegionFromArray(JNIEnv *env, jobject unsafe, jobject dst, jbyteArray src, jint srcOffset)) {
+  if (srcOffset < 0) {
+    THROW(vmSymbols::java_lang_ArrayIndexOutOfBoundsException());
+  }
   oop dst_oop = JNIHandles::resolve(dst);
   if (dst_oop == nullptr) {
     THROW(vmSymbols::java_lang_NullPointerException());
@@ -1272,7 +1281,7 @@ UNSAFE_ENTRY_SCOPED(void, Unsafe_LoadFlatRegionFromArray(JNIEnv *env, jobject un
   }
 
   int src_len = src_arr->length();
-  if (srcOffset < 0 || srcOffset + nbytes > src_len) {
+  if ((jlong)srcOffset + nbytes > src_len) {
     THROW(vmSymbols::java_lang_ArrayIndexOutOfBoundsException());
   }
 
@@ -1287,6 +1296,9 @@ UNSAFE_ENTRY_SCOPED(void, Unsafe_LoadFlatRegionFromArray(JNIEnv *env, jobject un
 
 // Load flat region from off-heap address into object
 UNSAFE_ENTRY_SCOPED(void, Unsafe_LoadFlatRegionFromAddress(JNIEnv *env, jobject unsafe, jobject dst, jlong src, jlong srcOffset)) {
+  if (src < 0 || srcOffset < 0) {
+    THROW(vmSymbols::java_lang_IndexOutOfBoundsException());
+  }
   oop dst_oop = JNIHandles::resolve(dst);
   if (dst_oop == nullptr) {
     THROW(vmSymbols::java_lang_NullPointerException());
@@ -1313,49 +1325,76 @@ UNSAFE_ENTRY_SCOPED(void, Unsafe_LoadFlatRegionFromAddress(JNIEnv *env, jobject 
 
 // Fused allocate + loadFlatRegion from byte[]
 UNSAFE_ENTRY(jobject, Unsafe_AllocateWithFlatFromArray(JNIEnv *env, jobject unsafe, jclass cls, jbyteArray src, jint srcOffset)) {
-  JvmtiVMObjectAllocEventCollector oam;
-  instanceOop obj = InstanceKlass::allocate_instance(JNIHandles::resolve_non_null(cls), CHECK_NULL);
+  if (srcOffset < 0) {
+    THROW_NULL(vmSymbols::java_lang_ArrayIndexOutOfBoundsException());
+  }
+  
+  Klass* k = java_lang_Class::as_Klass(JNIHandles::resolve_non_null(cls));
+  if (k == nullptr || !k->is_instance_klass()) {
+    THROW_MSG_NULL(vmSymbols::java_lang_InstantiationException(), "Not an instance class");
+  }
+  
+  InstanceKlass* ik = InstanceKlass::cast(k);
+  ik->check_valid_for_instantiation(false, CHECK_NULL);
+  ik->initialize(CHECK_NULL);
+  int first_offset, nbytes;
+  bool has_region = compute_flat_region(ik, first_offset, nbytes);
 
-  Klass* k = obj->klass();
-  if (k->is_instance_klass()) {
-    int first_offset, nbytes;
-    if (compute_flat_region(InstanceKlass::cast(k), first_offset, nbytes)) {
-      typeArrayOop src_arr = typeArrayOop(JNIHandles::resolve(src));
-      if (src_arr != nullptr) {
-        int src_len = src_arr->length();
-        if (srcOffset >= 0 && srcOffset + nbytes <= src_len) {
-          void* src_addr = (void*)(src_arr->byte_at_addr(srcOffset));
-          void* dst_addr = (void*)(cast_from_oop<address>(obj) + first_offset);
-          GuardUnsafeAccess guard(thread);
-          Copy::conjoint_memory_atomic(src_addr, dst_addr, (size_t)nbytes);
-        }
-      }
+  if (has_region) {
+    typeArrayOop src_arr = typeArrayOop(JNIHandles::resolve(src));
+    if (src_arr == nullptr) {
+      THROW_MSG_NULL(vmSymbols::java_lang_NullPointerException(), "src array is null");
+    }
+    int src_len = src_arr->length();
+    if ((jlong)srcOffset + nbytes > src_len) {
+      THROW_NULL(vmSymbols::java_lang_ArrayIndexOutOfBoundsException());
     }
   }
-  OrderAccess::storestore();
+
+  JvmtiVMObjectAllocEventCollector oam;
+  instanceOop obj = ik->allocate_instance(CHECK_NULL);
+
+  if (has_region) {
+    // Re-resolve after potential GC from allocate_instance
+    typeArrayOop src_arr = typeArrayOop(JNIHandles::resolve(src));
+    void* src_addr = (void*)(src_arr->byte_at_addr(srcOffset));
+    void* dst_addr = (void*)(cast_from_oop<address>(obj) + first_offset);
+    GuardUnsafeAccess guard(thread);
+    Copy::conjoint_memory_atomic(src_addr, dst_addr, (size_t)nbytes);
+    OrderAccess::storestore();
+  }
   return JNIHandles::make_local(THREAD, obj);
 } UNSAFE_END
 
 // Fused allocate + loadFlatRegion from off-heap address
 UNSAFE_ENTRY(jobject, Unsafe_AllocateWithFlatFromAddress(JNIEnv *env, jobject unsafe, jclass cls, jlong src, jlong srcOffset)) {
-  JvmtiVMObjectAllocEventCollector oam;
-  instanceOop obj = InstanceKlass::allocate_instance(JNIHandles::resolve_non_null(cls), CHECK_NULL);
-
-  Klass* k = obj->klass();
-  if (k->is_instance_klass()) {
-    int first_offset, nbytes;
-    if (compute_flat_region(InstanceKlass::cast(k), first_offset, nbytes)) {
-      void* src_addr = addr_from_java(src + srcOffset);
-      void* dst_addr = (void*)(cast_from_oop<address>(obj) + first_offset);
-      GuardUnsafeAccess guard(thread);
-      Copy::conjoint_memory_atomic(src_addr, dst_addr, (size_t)nbytes);
-    }
+  if (src < 0 || srcOffset < 0) {
+    THROW_NULL(vmSymbols::java_lang_IndexOutOfBoundsException());
   }
-  OrderAccess::storestore();
+
+  Klass* k = java_lang_Class::as_Klass(JNIHandles::resolve_non_null(cls));
+  if (k == nullptr || !k->is_instance_klass()) {
+    THROW_MSG_NULL(vmSymbols::java_lang_InstantiationException(), "Not an instance class");
+  }
+
+  InstanceKlass* ik = InstanceKlass::cast(k);
+  ik->check_valid_for_instantiation(false, CHECK_NULL);
+  ik->initialize(CHECK_NULL);
+
+  JvmtiVMObjectAllocEventCollector oam;
+  instanceOop obj = ik->allocate_instance(CHECK_NULL);
+
+  int first_offset, nbytes;
+  if (compute_flat_region(ik, first_offset, nbytes)) {
+    void* src_addr = addr_from_java(src + srcOffset);
+    void* dst_addr = (void*)(cast_from_oop<address>(obj) + first_offset);
+    GuardUnsafeAccess guard(thread);
+    Copy::conjoint_memory_atomic(src_addr, dst_addr, (size_t)nbytes);
+    OrderAccess::storestore();
+  }
+
   return JNIHandles::make_local(THREAD, obj);
 } UNSAFE_END
-
-
 
 /// JVM_RegisterUnsafeMethods
 
