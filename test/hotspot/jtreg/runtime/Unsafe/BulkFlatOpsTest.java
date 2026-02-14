@@ -58,8 +58,8 @@ public class BulkFlatOpsTest {
     }
     
     @Test
-    public void testBulkFlatMask() {
-        long mask = U.bulkFlatMask(AllPrimitives.class);
+    public void testFlatRegionMask() {
+        long mask = U.flatRegionMask(AllPrimitives.class);
         assertTrue(mask > 0, "AllPrimitives should support bulk ops, got: " + mask);
 
         int base = (int)(mask & 0xFFFFFFFFL);
@@ -67,7 +67,7 @@ public class BulkFlatOpsTest {
         assertTrue(base > 0, "base offset must be > 0, got: " + base);
         assertTrue(nbytes > 0, "nbytes must be > 0, got: " + nbytes);
 
-        long noPrimMask = U.bulkFlatMask(NoPrimitives.class);
+        long noPrimMask = U.flatRegionMask(NoPrimitives.class);
         assertEquals(-1L, noPrimMask, "NoPrimitives should return -1");
 
         assertTrue(U.supportsBulkFlatOps(AllPrimitives.class), "should support bulk ops");
@@ -77,7 +77,7 @@ public class BulkFlatOpsTest {
     @Test
     public void teststoreFlatRegionToByteArray() {
         AllPrimitives src = new AllPrimitives();
-        long mask = U.bulkFlatMask(AllPrimitives.class);
+        long mask = U.flatRegionMask(AllPrimitives.class);
         int nbytes = (int)(mask >>> 32);
 
         byte[] buf = new byte[nbytes + 16];
@@ -96,7 +96,7 @@ public class BulkFlatOpsTest {
     @Test
     public void testloadFlatRegionFromByteArray() throws Exception {
         AllPrimitives src = new AllPrimitives();
-        long mask = U.bulkFlatMask(AllPrimitives.class);
+        long mask = U.flatRegionMask(AllPrimitives.class);
         int nbytes = (int)(mask >>> 32);
 
         byte[] buf = new byte[nbytes];
@@ -127,7 +127,7 @@ public class BulkFlatOpsTest {
         src.c = 'c';
         src.flag = false;
 
-        long mask = U.bulkFlatMask(AllPrimitives.class);
+        long mask = U.flatRegionMask(AllPrimitives.class);
         int nbytes = (int)(mask >>> 32);
         byte[] buf = new byte[nbytes];
 
@@ -147,7 +147,7 @@ public class BulkFlatOpsTest {
     @Test
     public void testRoundTripOffHeap() throws Exception {
         AllPrimitives src = new AllPrimitives();
-        long mask = U.bulkFlatMask(AllPrimitives.class);
+        long mask = U.flatRegionMask(AllPrimitives.class);
         int nbytes = (int)(mask >>> 32);
 
         long addr = U.allocateMemory(nbytes);
@@ -169,7 +169,7 @@ public class BulkFlatOpsTest {
     @Test
     public void testMixedFields() throws Exception {
         MixedFields src = new MixedFields();
-        long mask = U.bulkFlatMask(MixedFields.class);
+        long mask = U.flatRegionMask(MixedFields.class);
 
 	    assumeTrue(mask > 0);
 
@@ -186,7 +186,7 @@ public class BulkFlatOpsTest {
 
     @Test
     public void testNoPrimitives() {
-        long mask = U.bulkFlatMask(NoPrimitives.class);
+        long mask = U.flatRegionMask(NoPrimitives.class);
         assertEquals(-1L, mask, "should return -1 for class with no primitives");
     }
 
@@ -196,7 +196,7 @@ public class BulkFlatOpsTest {
         src.x = 999;
         src.y = 888L;
 
-        long mask = U.bulkFlatMask(AllPrimitives.class);
+        long mask = U.flatRegionMask(AllPrimitives.class);
         int nbytes = (int)(mask >>> 32);
         byte[] buf = new byte[nbytes];
         U.storeFlatRegion(src, buf, 0);
@@ -209,7 +209,7 @@ public class BulkFlatOpsTest {
     @Test
     public void testInheritedFields() throws Exception {
         Child child = new Child();
-        long mask = U.bulkFlatMask(Child.class);
+        long mask = U.flatRegionMask(Child.class);
         assertTrue(mask > 0, "Child should support bulk flat ops");
 
         int nbytes = (int)(mask >>> 32);
@@ -225,7 +225,7 @@ public class BulkFlatOpsTest {
 
         Parent parent = new Parent();
         
-        long parentMask = U.bulkFlatMask(Parent.class);
+        long parentMask = U.flatRegionMask(Parent.class);
         assertTrue(parentMask > 0, "Parent should support bulk flat ops");
 
         int parentBytes = (int)(parentMask >>> 32);
@@ -241,7 +241,7 @@ public class BulkFlatOpsTest {
     @Test
     public void testallocateInstanceWithFlatRegionAndInheritance() throws Exception {
         Child child = new Child();
-        long mask = U.bulkFlatMask(Child.class);
+        long mask = U.flatRegionMask(Child.class);
         assertTrue(mask > 0, "Child should support bulk flat ops");
 
         int nbytes = (int)(mask >>> 32);
@@ -257,7 +257,7 @@ public class BulkFlatOpsTest {
     @Test
     public void testDeepHierarchy() throws Exception {
         GrandChild gc = new GrandChild();
-        long mask = U.bulkFlatMask(GrandChild.class);
+        long mask = U.flatRegionMask(GrandChild.class);
         assertTrue(mask > 0, "GrandChild should support bulk flat ops");
 
         int nbytes = (int)(mask >>> 32);
@@ -278,7 +278,7 @@ public class BulkFlatOpsTest {
     @Test
     public void testallocateInstanceWithFlatRegionAndDeepInheritance() throws Exception {
         GrandChild gc = new GrandChild();
-        long mask = U.bulkFlatMask(GrandChild.class);
+        long mask = U.flatRegionMask(GrandChild.class);
         assertTrue(mask > 0, "GrandChild should support bulk flat ops");
 
         int nbytes = (int)(mask >>> 32);

@@ -4402,11 +4402,11 @@ public final class Unsafe {
      * and may insert padding bytes to satisfy alignment constraints.
      */
     @ForceInline 
-    public long bulkFlatMask(Class<?> c) {
+    public long flatRegionMask(Class<?> c) {
         if (c == null) {
             throw new NullPointerException();
         }
-        return bulkFlatMask0(c);
+        return flatRegionMask0(c);
     }
 
     /**
@@ -4414,15 +4414,15 @@ public final class Unsafe {
      */
     @ForceInline
     public boolean supportsBulkFlatOps(Class<?> c) {
-        return bulkFlatMask(c) > 0;
+        return flatRegionMask(c) > 0;
     }
 
     /**
      * Bulk-copies the contiguous primitive field region from {@code src}
      * object into the byte array {@code dst} starting at {@code dstOffset}.
      * The number of bytes copied equals the byte count from
-     * {@link #bulkFlatMask}. This may include alignment padding bytes
-     * with undefined content; see {@link #bulkFlatMask} for details.
+     * {@link #flatRegionMask}. This may include alignment padding bytes
+     * with undefined content; see {@link #flatRegionMask} for details.
      */
     @ForceInline
     public void storeFlatRegion(Object src, byte[] dst, int dstOffset) {
@@ -4449,7 +4449,7 @@ public final class Unsafe {
      * Bulk-copies the contiguous primitive field region from byte array
      * {@code src} at {@code srcOffset} into the object {@code dst}.
      * The source blob must have been produced by {@link #storeFlatRegion}
-     * for the same class on the same VM; see {@link #bulkFlatMask} for
+     * for the same class on the same VM; see {@link #flatRegionMask} for
      * portability caveats.
      */
     @ForceInline
@@ -4480,7 +4480,7 @@ public final class Unsafe {
      * by {@link #storeFlatRegion} for the same class. on compatible VM.
      * <br/><br/>
      * This method behaves like {@link #allocateInstance(Class)} if 
-     * {@link #bulkFlatMask} reports -1.
+     * {@link #flatRegionMask} reports -1.
      */
     // @IntrinsicCandidate
     public native <T> T allocateInstanceWithFlatRegion(Class<T> type, byte[] src, int offset) throws InstantiationException;
@@ -4537,8 +4537,8 @@ public final class Unsafe {
     @IntrinsicCandidate
     private native int[] getFieldMap0(Class <?> c);
     // --- Bulk flat field operations ---
-    // @IntrinsicCandidate
-    private native long bulkFlatMask0(Class<?> c);
+    @IntrinsicCandidate
+    private native long flatRegionMask0(Class<?> c);
     // @IntrinsicCandidate
     private native void storeFlatRegion0(Object src, byte[] dst, int offset);
     // @IntrinsicCandidate

@@ -806,7 +806,11 @@ bool LibraryCallKit::try_to_inline(int predicate) {
 
   case vmIntrinsics::_blackhole:
     return inline_blackhole();
-
+    
+  // Start Bulk Ops
+  case vmIntrinsics::_flatRegionMask:
+    return inline_unsafe_flatRegionMask();  
+  // End Bulk Ops
   default:
     // If you get here, it may be that someone has added a new intrinsic
     // to the list in vmIntrinsics.hpp without implementing it here.
@@ -9881,3 +9885,179 @@ bool LibraryCallKit::inline_fp16_operations(vmIntrinsics::ID id, int num_args) {
   return true;
 }
 
+#ifndef MAY_USE_PADDED_REGION
+// Bulk Ops
+// Computes the contiguous flat field region for a ciInstanceKlass.
+// Returns false if no flat values/primitives or if flat region interleave with references.
+// The result must match compute_flat_region in unsafe.cpp
+static bool compute_flat_region_from_ci(ciInstanceKlass* ik, int& region_offset, int& region_size) {
+  int first_prim_offset = INT_MAX;
+  int last_prim_end     = -1;
+  int first_ref_offset  = INT_MAX;
+  int last_ref_end      = -1;
+  int oop_sz = UseCompressedOops ? 4 : 8;
+
+  for (int i = 0, len = ik->nof_declared_nonstatic_fields(); i < len; i++) {
+    ciField* f = ik->declared_nonstatic_field_at(i);
+    int off = f->offset_in_bytes();
+
+    if (f->is_flat()) {
+      ciInlineKlass* vk = f->type()->as_inline_klass();
+      int sz = f->flat_size_in_bytes();
+      if (vk->contains_oops()) {
+        if (off < first_ref_offset) {
+          first_ref_offset = off;
+        }
+        if (off + sz > last_ref_end) {
+          last_ref_end = off + sz;
+        }
+      } else {
+        if (off < first_prim_offset) {
+          first_prim_offset = off;
+        }
+        if (off + sz > last_prim_end) {
+          last_prim_end = off + sz;
+        }
+      }
+    } else {
+      BasicType bt = f->type()->basic_type();
+      if (is_java_primitive(bt)) {
+        int sz = type2aelembytes(bt);
+        if (off < first_prim_offset) {
+          first_prim_offset = off;
+        }
+        if (off + sz > last_prim_end) {
+          last_prim_end = off + sz;
+        }
+      } else if (bt == T_OBJECT || bt == T_ARRAY) {
+        if (off < first_ref_offset) {
+          first_ref_offset = off;
+        }
+        if (off + oop_sz > last_ref_end) {
+          last_ref_end = off + oop_sz;
+        }
+      }
+    }
+  }
+
+  if (last_prim_end == -1) {
+    return false;
+  }
+
+  if (last_ref_end > 0 &&
+      !(last_prim_end <= first_ref_offset || last_ref_end <= first_prim_offset)) {
+    return false; //overlap
+  }
+
+  region_offset = first_prim_offset;
+  region_size   = last_prim_end - first_prim_offset;
+  return true;
+}
+#else
+// alt version. We don't need exact sizes (and ciField::flat_size_in_bytes), however we may get padding bytes
+// and larger binaries.
+static bool compute_flat_region_from_ci(ciInstanceKlass*ik, int& region_offset, int& region_size) {
+  int first_prim = INT_MAX;         
+  int last_prim  = -1;       // max START offset of any prim/oop-free-flat
+  int first_ref  = INT_MAX;  // min START offset of any ref/oop-containing-flat
+
+  for (int i = 0, len = ik->nof_declared_nonstatic_fields(); i < len; i++) {
+    ciField* f = ik->declared_nonstatic_field_at(i);
+    int off = f->offset_in_bytes();
+
+    if (f->is_flat()) {
+      ciInlineKlass* vk = f->type()->as_inline_klass();
+      if (vk->contains_oops()) {
+        if (off < first_ref) {
+          first_ref  = off;
+        } 
+      } else {
+        if (off < first_prim) {
+          first_prim = off;
+        }
+        if (off > last_prim) {
+          last_prim  = off;
+        } 
+      }
+    } else {
+      BasicType bt = f->type()->basic_type();
+
+      if (is_java_primitive(bt)) {
+        if (off < first_prim) {
+          first_prim = off;
+        }
+        
+        if (off > last_prim) { 
+          last_prim  = off;
+        }
+      } else if (bt == T_OBJECT || bt == T_ARRAY) {
+        if (off < first_ref) {
+          first_ref  = off;
+        } 
+      }
+    }
+  }
+
+  if (last_prim == -1) {
+    return false;  // no primitives
+  }
+
+  if (first_ref == INT_MAX) {
+    // Pure primitive/flat — region extends to object end
+    region_offset = first_prim;
+    region_size   = ik->layout_helper_size_in_bytes() - first_prim;
+  } else {
+    if (first_ref <= last_prim) {
+      return false;  // interleaved
+    }
+    // Prims packed before refs — region ends at first ref
+    region_offset = first_prim;
+    region_size   = first_ref - first_prim;
+  }
+
+  return true;
+}
+#endif
+
+// public native long Unsafe.flatRegionMask0(Class<?> c);
+bool LibraryCallKit::inline_unsafe_flatRegionMask() {
+  if (callee()->is_static()) {
+    return false;
+  }
+  
+  null_check_receiver();
+  
+  if (stopped()) {
+    return true;
+  }
+
+  Node* cls_arg = argument(1); // Class<?> c
+
+  const TypeInstPtr* cls_type = _gvn.type(cls_arg)->isa_instptr();
+  if (cls_type == nullptr || cls_type->const_oop() == nullptr) {
+    return false; // Class not a compile-time constant
+  }
+
+  ciType* mirror_type = cls_type->const_oop()->as_instance()->java_mirror_type();
+  if (mirror_type == nullptr || !mirror_type->is_instance_klass()) {
+    return false;
+  }
+
+  ciInstanceKlass* ik = mirror_type->as_instance_klass();
+  if (!ik->is_loaded()) {
+    return false;
+  }
+
+  int region_offset = 0;
+  int region_size   = 0;
+  jlong result;
+  
+  if (!compute_flat_region_from_ci(ik, region_offset, region_size)) {
+    result = (jlong)-1; // unsupported layout
+  } else {
+    result = ((jlong)region_offset & 0xFFFFFFFFL) | (((jlong)region_size) << 32);
+  }
+
+  set_result(longcon(result));
+  return true;
+}

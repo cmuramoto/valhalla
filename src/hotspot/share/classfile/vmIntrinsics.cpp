@@ -555,6 +555,9 @@ bool vmIntrinsics::disabled_by_jvm_flags(vmIntrinsics::ID id) {
   case vmIntrinsics::_setMemory:
     if (!InlineUnsafeOps) return true;
     break;
+  // Begin Bulk Ops
+  case vmIntrinsics::_flatRegionMask:
+  // End Bulk Ops  
 #ifdef COMPILER2
   case vmIntrinsics::_clone:
   case vmIntrinsics::_copyOf:

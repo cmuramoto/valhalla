@@ -543,3 +543,12 @@ void ciField::print() const {
 void ciField::print_name_on(outputStream* st) {
   name()->print_symbol_on(st);
 }
+
+// Bulk Ops
+int ciField::flat_size_in_bytes() {
+  assert(is_flat(), "only valid for flat fields");
+  GUARDED_VM_ENTRY(
+    InlineKlass* vk = type()->as_inline_klass()->get_InlineKlass();
+    return vk->layout_size_in_bytes(_layout_kind);
+  )
+}

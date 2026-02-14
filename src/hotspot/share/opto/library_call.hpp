@@ -475,6 +475,10 @@ class LibraryCallKit : public GraphKit {
   bool inline_getObjectSize();
 
   bool inline_blackhole();
+  
+  // Start Bulk Ops
+  bool inline_unsafe_flatRegionMask();
+  // End Bulk Ops
 };
 
 #endif // SHARE_OPTO_LIBRARY_CALL_HPP

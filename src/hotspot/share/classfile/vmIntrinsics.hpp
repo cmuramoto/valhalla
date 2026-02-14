@@ -716,7 +716,11 @@ class methodHandle;
   do_intrinsic(_getFieldMap,              jdk_internal_misc_Unsafe,     getFieldMap_name, getFieldMap_signature, F_RN)           \
    do_name(     getFieldMap_name,                                       "getFieldMap0")                                          \
    do_signature(getFieldMap_signature,                                  "(Ljava/lang/Class;)[I")                                 \
-                                                                                                                        \
+  /* Bulk ops  */                                                                                                                \
+  do_intrinsic(_flatRegionMask,             jdk_internal_misc_Unsafe,     flatRegionMask_name, flatRegionMask_signature, F_RN)         \
+   do_name(     flatRegionMask_name,                                      "flatRegionMask0")                                         \
+   /* defined in vmsymbols (use alias to not screw up search) */                                                                 \
+   do_alias(    flatRegionMask_signature,                                 class_long_signature)                                    \
   /* Custom branch frequencies profiling support for JSR292 */                                                          \
   do_class(java_lang_invoke_MethodHandleImpl,               "java/lang/invoke/MethodHandleImpl")                        \
   do_intrinsic(_profileBoolean, java_lang_invoke_MethodHandleImpl, profileBoolean_name, profileBoolean_signature, F_S)  \

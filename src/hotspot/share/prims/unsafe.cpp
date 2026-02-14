@@ -184,25 +184,41 @@ static bool compute_flat_region(InstanceKlass* ik, int& first_offset, int& nbyte
       InlineLayoutInfo ili = ik->inline_layout_info(fs.index());
       InlineKlass* vk = ili.klass();
       int sz = vk->layout_size_in_bytes(ili.kind());
-      if (!vk->contains_oops()) {
-        // Oop-free flat value — part of the primitive region
-        if (off < first_prim_offset) first_prim_offset = off;
-        if (off + sz > last_prim_end) last_prim_end = off + sz;
-      } else {
+      if (vk->contains_oops()) {
         // Flat value with embedded oops — treat as ref region
-        if (off < first_ref_offset) first_ref_offset = off;
-        if (off + sz > last_ref_end) last_ref_end = off + sz;
+        if (off < first_ref_offset) {
+          first_ref_offset = off;
+        }
+        if (off + sz > last_ref_end) {
+          last_ref_end = off + sz;
+        }
+      } else {
+        // Oop-free flat value — part of the primitive region
+        if (off < first_prim_offset) {
+          first_prim_offset = off;
+        }
+        if (off + sz > last_prim_end) {
+          last_prim_end = off + sz;
+        }
       }
     } else {
       BasicType bt = Signature::basic_type(fs.signature());
       if (is_java_primitive(bt)) {
         int sz = type2aelembytes(bt);
-        if (off < first_prim_offset) first_prim_offset = off;
-        if (off + sz > last_prim_end) last_prim_end = off + sz;
+        if (off < first_prim_offset) {
+          first_prim_offset = off;
+        }
+        if (off + sz > last_prim_end) {
+          last_prim_end = off + sz;
+        }
       } else if (bt == T_OBJECT || bt == T_ARRAY) {
         int sz = heapOopSize;
-        if (off < first_ref_offset) first_ref_offset = off;
-        if (off + sz > last_ref_end) last_ref_end = off + sz;
+        if (off < first_ref_offset) {
+          first_ref_offset = off;
+        }
+        if (off + sz > last_ref_end) {
+          last_ref_end = off + sz;
+        }
       }
     }
   }
@@ -1160,7 +1176,7 @@ UNSAFE_ENTRY(jint, Unsafe_GetLoadAverage0(JNIEnv *env, jobject unsafe, jdoubleAr
 
 // Computes the contiguous primitive field region for instances of the given class.
 // Returns (base_offset | (nbytes << 32)), or -1 if not supported.
-UNSAFE_ENTRY(jlong, Unsafe_BulkFlatMask(JNIEnv *env, jobject unsafe, jclass clazz)) {
+UNSAFE_ENTRY(jlong, Unsafe_FlatRegionMask(JNIEnv *env, jobject unsafe, jclass clazz)) {
   Klass* k = java_lang_Class::as_Klass(JNIHandles::resolve_non_null(clazz));
   if (k == nullptr || !k->is_instance_klass()) {
     return (jlong)-1;
@@ -1437,7 +1453,7 @@ static JNINativeMethod jdk_internal_misc_Unsafe_methods[] = {
 
     {CC "fullFence",          CC "()V",                  FN_PTR(Unsafe_FullFence)},
     
-    {CC "bulkFlatMask0",      CC "(" CLS ")J",           FN_PTR(Unsafe_BulkFlatMask)},
+    {CC "flatRegionMask0",      CC "(" CLS ")J",           FN_PTR(Unsafe_FlatRegionMask)},
     {CC "storeFlatRegion0",   CC "(" OBJ "[BI)V",        FN_PTR(Unsafe_StoreFlatRegionToArray)},
     {CC "storeFlatRegion0",   CC "(" OBJ "JJ)V",         FN_PTR(Unsafe_StoreFlatRegionToAddress)},
     {CC "loadFlatRegion0",    CC "(" OBJ "[BI)V",        FN_PTR(Unsafe_LoadFlatRegionFromArray)},
