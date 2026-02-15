@@ -753,6 +753,10 @@ bool C2Compiler::is_intrinsic_supported(vmIntrinsics::ID id) {
   case vmIntrinsics::_getFieldMap:
   // Start Bulk Ops
   case vmIntrinsics::_flatRegionMask:
+  case vmIntrinsics::_storeFlatRegionToArray:
+  case vmIntrinsics::_storeFlatRegionToAddress:
+  case vmIntrinsics::_loadFlatRegionFromArray:
+  case vmIntrinsics::_loadFlatRegionFromAddress:
   // End Bulk Ops
   case vmIntrinsics::_currentCarrierThread:
   case vmIntrinsics::_currentThread:

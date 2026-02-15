@@ -183,6 +183,7 @@ public:
   int null_marker_offset       () const { return _null_marker_offset; }
   
   // Bulk Ops (flat region support in ci)
+  // Takes into account type declaration (@LooselyConsistentValue) and on-site @NullRestricted declaration
   int flat_size_in_bytes();
 
   // Whether this field needs to act atomically. Note that it does not actually need accessing

@@ -4539,13 +4539,13 @@ public final class Unsafe {
     // --- Bulk flat field operations ---
     @IntrinsicCandidate
     private native long flatRegionMask0(Class<?> c);
-    // @IntrinsicCandidate
+    @IntrinsicCandidate
     private native void storeFlatRegion0(Object src, byte[] dst, int offset);
-    // @IntrinsicCandidate
+    @IntrinsicCandidate
     private native void storeFlatRegion0(Object src, long dst, long offset);
-    // @IntrinsicCandidate
+    @IntrinsicCandidate
     private native void loadFlatRegion0(Object dst, byte[] src, int offset);
-    // @IntrinsicCandidate
+    @IntrinsicCandidate
     private native void loadFlatRegion0(Object dst, long src, long offset);
     // --- Bulk flat field operations ---
 

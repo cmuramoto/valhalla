@@ -717,10 +717,20 @@ class methodHandle;
    do_name(     getFieldMap_name,                                       "getFieldMap0")                                          \
    do_signature(getFieldMap_signature,                                  "(Ljava/lang/Class;)[I")                                 \
   /* Bulk ops  */                                                                                                                \
-  do_intrinsic(_flatRegionMask,             jdk_internal_misc_Unsafe,     flatRegionMask_name, flatRegionMask_signature, F_RN)         \
-   do_name(     flatRegionMask_name,                                      "flatRegionMask0")                                         \
+  do_intrinsic(_flatRegionMask,          jdk_internal_misc_Unsafe,      flatRegionMask_name, flatRegionMask_signature, F_RN)     \
+   do_name(     flatRegionMask_name,                                    "flatRegionMask0")                                       \
    /* defined in vmsymbols (use alias to not screw up search) */                                                                 \
-   do_alias(    flatRegionMask_signature,                                 class_long_signature)                                    \
+   do_alias(    flatRegionMask_signature,                               class_long_signature)                                    \
+  do_intrinsic(_storeFlatRegionToArray,  jdk_internal_misc_Unsafe,      storeFlatRegion_name, storeFlatRegionToArray_signature,   F_RN)  \
+   do_name(     storeFlatRegion_name,                                   "storeFlatRegion0")                                              \
+   do_signature(storeFlatRegionToArray_signature, "(Ljava/lang/Object;[BI)V")                                                            \
+  do_intrinsic(_loadFlatRegionFromArray, jdk_internal_misc_Unsafe,      loadFlatRegion_name,  loadFlatRegionFromArray_signature,  F_RN)  \
+   do_name(     loadFlatRegion_name,            "loadFlatRegion0")                                                                       \
+   do_alias(    loadFlatRegionFromArray_signature,                      storeFlatRegionToArray_signature)                                \
+  do_intrinsic(_storeFlatRegionToAddress, jdk_internal_misc_Unsafe,     storeFlatRegion_name, storeFlatRegionToAddress_signature, F_RN)  \
+   do_alias(    storeFlatRegionToAddress_signature,                     putLong_signature)                                               \
+  do_intrinsic(_loadFlatRegionFromAddress,jdk_internal_misc_Unsafe,     loadFlatRegion_name,  loadFlatRegionFromAddress_signature, F_RN) \
+   do_alias(    loadFlatRegionFromAddress_signature,                    putLong_signature)                                               \
   /* Custom branch frequencies profiling support for JSR292 */                                                          \
   do_class(java_lang_invoke_MethodHandleImpl,               "java/lang/invoke/MethodHandleImpl")                        \
   do_intrinsic(_profileBoolean, java_lang_invoke_MethodHandleImpl, profileBoolean_name, profileBoolean_signature, F_S)  \

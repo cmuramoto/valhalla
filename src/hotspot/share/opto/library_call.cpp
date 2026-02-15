@@ -809,7 +809,12 @@ bool LibraryCallKit::try_to_inline(int predicate) {
     
   // Start Bulk Ops
   case vmIntrinsics::_flatRegionMask:
-    return inline_unsafe_flatRegionMask();  
+    return inline_unsafe_flatRegionMask();
+  case vmIntrinsics::_storeFlatRegionToArray:    return inline_unsafe_store_flat_region(false);
+  case vmIntrinsics::_storeFlatRegionToAddress:  return inline_unsafe_store_flat_region(true);
+  case vmIntrinsics::_loadFlatRegionFromArray:   return inline_unsafe_load_flat_region(false);
+  case vmIntrinsics::_loadFlatRegionFromAddress: return inline_unsafe_load_flat_region(true);
+  
   // End Bulk Ops
   default:
     // If you get here, it may be that someone has added a new intrinsic
@@ -9885,18 +9890,20 @@ bool LibraryCallKit::inline_fp16_operations(vmIntrinsics::ID id, int num_args) {
   return true;
 }
 
-#ifndef MAY_USE_PADDED_REGION
 // Bulk Ops
-// Computes the contiguous flat field region for a ciInstanceKlass.
-// Returns false if no flat values/primitives or if flat region interleave with references.
+#ifndef MAY_USE_PADDED_REGION
+// Computes the contiguous oop-free field region for a ciInstanceKlass.
+// This should be used only in a context where the klass is exact, otherwise it may compute
+// a narrower region than what the actual runtime type would report.
+// Returns false if there are no flat values/primitives or if flat region interleaves with references.
 // The result must match compute_flat_region in unsafe.cpp
 static bool compute_flat_region_from_ci(ciInstanceKlass* ik, int& region_offset, int& region_size) {
   int first_prim_offset = INT_MAX;
   int last_prim_end     = -1;
   int first_ref_offset  = INT_MAX;
   int last_ref_end      = -1;
-  int oop_sz = UseCompressedOops ? 4 : 8;
 
+  // nof_declared_nonstatic_fields reports inherited fields too
   for (int i = 0, len = ik->nof_declared_nonstatic_fields(); i < len; i++) {
     ciField* f = ik->declared_nonstatic_field_at(i);
     int off = f->offset_in_bytes();
@@ -9933,8 +9940,8 @@ static bool compute_flat_region_from_ci(ciInstanceKlass* ik, int& region_offset,
         if (off < first_ref_offset) {
           first_ref_offset = off;
         }
-        if (off + oop_sz > last_ref_end) {
-          last_ref_end = off + oop_sz;
+        if (off + heapOopSize > last_ref_end) {
+          last_ref_end = off + heapOopSize;
         }
       }
     }
@@ -10059,5 +10066,279 @@ bool LibraryCallKit::inline_unsafe_flatRegionMask() {
   }
 
   set_result(longcon(result));
+  return true;
+}
+
+// Emit fully-inlined memory copy as unrolled vector and scalar load/store pairs.
+// Not tested with AVX-512F (vmovdqu64)
+void LibraryCallKit::emit_vectorized_flat_copy(Node* src_base, Node* src_addr, 
+                                               Node* dst_base, Node* dst_addr, 
+                                               uint size) {
+  uint offset = 0;
+
+  // Determine max vector width: 64 (AVX-512), 32 (AVX2), or 16 (SSE) bytes
+  uint max_vlen = Matcher::max_vector_size(T_BYTE);
+  // zmm registers has quirks, should we clamp to 32 instead?
+  if (max_vlen > 64) {
+    max_vlen = 64;
+  }
+
+  // Emit vector load/store pairs, stepping down through 64 -> 32 -> 16 bytes
+  for (uint vlen = max_vlen; vlen >= 16; vlen >>= 1) {
+    const TypeVect* vt = TypeVect::make(T_BYTE, vlen);
+    while (offset + vlen <= size) {
+      Node* s = basic_plus_adr(src_base, src_addr, MakeConX(offset));
+      Node* d = basic_plus_adr(dst_base, dst_addr, MakeConX(offset));
+
+      // Vector load
+      const TypePtr* src_atp = _gvn.type(s)->isa_ptr();
+      int adr_idx = C->get_alias_index(src_atp);
+      Node* vload = _gvn.transform(new LoadVectorNode(control(), memory(adr_idx), s, src_atp, vt));
+
+      // Vector store
+      const TypePtr* dst_atp = _gvn.type(d)->isa_ptr();
+      adr_idx = C->get_alias_index(dst_atp);
+      Node* vstore = _gvn.transform(new StoreVectorNode(control(), memory(adr_idx), d, dst_atp, vload));
+      
+      set_memory(vstore, adr_idx);
+
+      // Track max vector size for register allocation
+      if (C->max_vector_size() < vlen) {
+        C->set_max_vector_size(vlen);
+      }
+
+      offset += vlen;
+    }
+  }
+
+  // It seems we don't need that with max_vector_size tracking
+  // clear_upper_avx();
+
+  // Scalar tail: 8, 4, 2, 1 bytes
+  if (offset + 8 <= size) {
+    Node* s = basic_plus_adr(src_base, src_addr, MakeConX(offset));
+    Node* d = basic_plus_adr(dst_base, dst_addr, MakeConX(offset));
+    Node* val = make_load(control(), s, TypeLong::LONG, T_LONG,
+                          MemNode::unordered, LoadNode::DependsOnlyOnTest,
+                          /* atomic */     false,
+                          /* unaligned */  true,
+                          /* mismatched */ true,
+                          /* unsafe */     true);
+    store_to_memory(control(), d, val, T_LONG,
+                    MemNode::unordered, 
+                    /* atomic */     false,
+                    /* unaligned */  true,
+                    /* mismatched */ true,
+                    /* unsafe */     true);
+    offset += 8;
+  }
+
+  if (offset + 4 <= size) {
+    Node* s = basic_plus_adr(src_base, src_addr, MakeConX(offset));
+    Node* d = basic_plus_adr(dst_base, dst_addr, MakeConX(offset));
+    Node* val = make_load(control(), s, TypeInt::INT, T_INT,
+                          MemNode::unordered, LoadNode::DependsOnlyOnTest,
+                          false, true, true, true);
+    store_to_memory(control(), d, val, T_INT, MemNode::unordered, false, true, true, true);
+    offset += 4;
+  }
+
+  if (offset + 2 <= size) {
+    Node* s = basic_plus_adr(src_base, src_addr, MakeConX(offset));
+    Node* d = basic_plus_adr(dst_base, dst_addr, MakeConX(offset));
+    Node* val = make_load(control(), s, TypeInt::SHORT, T_SHORT,
+                          MemNode::unordered, LoadNode::DependsOnlyOnTest,
+                          false, true, true, true);
+    store_to_memory(control(), d, val, T_SHORT, MemNode::unordered, false, true, true, true);
+    offset += 2;
+  }
+
+  if (offset < size) {
+    Node* s = basic_plus_adr(src_base, src_addr, MakeConX(offset));
+    Node* d = basic_plus_adr(dst_base, dst_addr, MakeConX(offset));
+    Node* val = make_load(control(), s, TypeInt::BYTE, T_BYTE,
+                          MemNode::unordered, LoadNode::DependsOnlyOnTest,
+                          false, false, true, true);
+    store_to_memory(control(), d, val, T_BYTE,
+                    MemNode::unordered, false, false, true, true);
+  }
+}
+
+void LibraryCallKit::emit_flat_region_copy(Node* src_base, Node* src_addr,
+                                           Node* dst_base, Node* dst_addr,
+                                           uint region_size) {
+
+  if (region_size <= 512) {
+    insert_mem_bar(Op_MemBarCPUOrder);
+    emit_vectorized_flat_copy(src_base, src_addr, dst_base, dst_addr, region_size);
+    insert_mem_bar(Op_MemBarCPUOrder);
+  } else {
+    // set doing unsafe access
+    Node* thread = _gvn.transform(new ThreadLocalNode());
+    Node* dua_addr = basic_plus_adr(top(), thread, in_bytes(JavaThread::doing_unsafe_access_offset()));
+    store_to_memory(control(), dua_addr, intcon(1), T_BYTE, MemNode::unordered);
+
+    make_runtime_call(RC_LEAF | RC_NO_FP,
+                      OptoRuntime::fast_arraycopy_Type(),
+                      StubRoutines::unsafe_arraycopy(),
+                      "unsafe_arraycopy",
+                      TypeRawPtr::BOTTOM,
+                      src_addr, 
+                      dst_addr, 
+                      ConvI2X(intcon(region_size)), 
+                      top());
+    // clear doing unsafe access
+    store_to_memory(control(), dua_addr, intcon(0), T_BYTE, MemNode::unordered);
+  }
+}
+
+// public native void Unsafe.storeFlatRegion0(Object src, byte[] dst, int dstOffset);
+// public native void Unsafe.storeFlatRegion0(Object src, long dst, long dstOffset);
+bool LibraryCallKit::inline_unsafe_store_flat_region(bool offheap) {
+  if (callee()->is_static()) {
+    return false;
+  }
+  
+  null_check_receiver();
+  
+  if (stopped()) {
+    return true;
+  }
+
+  Node* src_obj = argument(1); // Object src
+
+  // Try to determine source object's exact class at compile time
+  const TypeInstPtr* src_type = _gvn.type(src_obj)->isa_instptr();
+  if (src_type == nullptr) {
+    return false; // type not known, fall back to JNI
+  }
+
+  ciInstanceKlass* ik = src_type->instance_klass();
+  if (!src_type->klass_is_exact()) {
+#ifndef PRODUCT
+    tty->print_cr("store_flat_region: klass=%s (not exact)", ik->name()->as_utf8());
+#endif
+    return false; // imprecise type — fall back to JNI
+  }
+
+  if (!ik->is_loaded()) {
+    return false;
+  }
+
+  int region_offset = 0;
+  int region_size   = 0;
+  bool has_region = compute_flat_region_from_ci(ik, region_offset, region_size);
+#ifndef PRODUCT
+  tty->print_cr("store_flat_region: klass=%s exact=%d has_region=%d region_offset=%d region_size=%d",
+                ik->name()->as_utf8(),
+                src_type->klass_is_exact(),
+                has_region, region_offset, region_size);
+#endif
+  if (!has_region) {
+    // object has no flat-region (and is exact), this is a noop, so no instructions should be generated
+    return true;
+  }
+
+  C->set_has_unsafe_access(true);
+
+  // Source: object base + flat region offset
+  Node* src_off  = MakeConX(region_offset);
+  Node* src_addr = make_unsafe_address(src_obj, src_off);
+
+  // Destination
+  Node* dst_addr;
+  Node* dst_base;
+  
+  if (offheap) {
+    Node* dst_raw = argument(2); // long dst (slots 2-3)
+    Node* dst_off = argument(4); // long offset (slots 4-5)
+    Node* dst_full = _gvn.transform(new AddLNode(dst_raw, dst_off));
+    dst_base = null();
+    dst_addr = make_unsafe_address(dst_base, ConvL2X(dst_full));
+  } else {
+    Node* dst_arr = argument(2); // byte[] dst
+    Node* dst_off = argument(3); // int offset
+    Node* dst_base_off = _gvn.transform(new AddINode(dst_off,
+                           intcon(arrayOopDesc::base_offset_in_bytes(T_BYTE))));
+    dst_addr = make_unsafe_address(dst_arr, ConvI2X(dst_base_off));
+    dst_base = dst_arr;
+  }
+
+  emit_flat_region_copy(src_obj, src_addr, dst_base, dst_addr, region_size);
+
+  return true;
+}
+
+// public native void Unsafe.loadFlatRegion0(Object dst, byte[] src, int srcOffset);
+// public native void Unsafe.loadFlatRegion0(Object dst, long src, long srcOffset);
+bool LibraryCallKit::inline_unsafe_load_flat_region(bool offheap) {
+  if (callee()->is_static()) {
+    return false;
+  }
+
+  null_check_receiver();
+  
+  if (stopped()) {
+    return true;
+  }
+
+  Node* dst_obj = argument(1); // Object dst
+
+  const TypeInstPtr* dst_type = _gvn.type(dst_obj)->isa_instptr();
+  if (dst_type == nullptr) {
+    return false;
+  }
+
+  ciInstanceKlass* ik = dst_type->instance_klass();
+  if (!dst_type->klass_is_exact()) {
+#ifndef PRODUCT
+    tty->print_cr("load_flat_region: klass=%s (not exact)", ik->name()->as_utf8());
+#endif
+    return false; // imprecise type — fall back to JNI
+  }
+
+  if (!ik->is_loaded()) {
+    return false;
+  }
+
+  int region_offset = 0;
+  int region_size   = 0;
+  bool has_region = compute_flat_region_from_ci(ik, region_offset, region_size);
+#ifndef PRODUCT
+  tty->print_cr("load_flat_region: klass=%s exact=%d has_region=%d region_offset=%d region_size=%d",
+                ik->name()->as_utf8(),
+                dst_type->klass_is_exact(),
+                has_region, region_offset, region_size);
+#endif
+  if (!has_region) {
+    // object has no flat-region (and is exact), this is a noop, so no instructions should be generated
+    return true;
+  }
+
+  C->set_has_unsafe_access(true);
+
+  // Source
+  Node* src_addr;
+  Node* src_base;
+  if (offheap) {
+    Node* src_raw = argument(2); // long src (slots 2-3)
+    Node* src_off = argument(4); // long srcOffset (slots 4-5)
+    Node* src_full = _gvn.transform(new AddLNode(src_raw, src_off));
+    src_base = null();
+    src_addr = make_unsafe_address(src_base, ConvL2X(src_full));
+  } else {
+    Node* src_arr = argument(2); // byte[] src
+    Node* src_off = argument(3); // int srcOffset
+    Node* src_base_off = _gvn.transform(new AddINode(src_off, intcon(arrayOopDesc::base_offset_in_bytes(T_BYTE))));
+    src_addr = make_unsafe_address(src_arr, ConvI2X(src_base_off));
+    src_base = src_arr;
+  }
+
+  // Destination: object base + flat region offset
+  Node* dst_off  = MakeConX(region_offset);
+  Node* dst_addr = make_unsafe_address(dst_obj, dst_off);
+
+  emit_flat_region_copy(src_base, src_addr, dst_obj, dst_addr, region_size);
+
   return true;
 }

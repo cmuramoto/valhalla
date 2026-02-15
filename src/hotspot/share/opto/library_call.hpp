@@ -478,6 +478,11 @@ class LibraryCallKit : public GraphKit {
   
   // Start Bulk Ops
   bool inline_unsafe_flatRegionMask();
+  bool inline_unsafe_store_flat_region(bool offheap);
+  bool inline_unsafe_load_flat_region(bool offheap);
+  void emit_vectorized_flat_copy(Node* src_base, Node* src_addr, Node* dst_base, Node* dst_addr, uint size);
+  void emit_flat_region_copy(Node* src_base, Node* src_addr, Node* dst_base, Node* dst_addr, uint region_size);
+
   // End Bulk Ops
 };
 
